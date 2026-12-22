@@ -4,7 +4,7 @@ import { Icon } from "../icons";
 import { getLang, Lang, setLang, t, tr } from "../i18n";
 import { Info } from "./Info";
 import { Background } from "./Background";
-import { autoCheck, checkForUpdate, currentVersion, installUpdate, setAutoCheck, useUpdate } from "../updater";
+import { autoCheck, autoModels, setAutoModels, checkForUpdate, currentVersion, installUpdate, setAutoCheck, useUpdate } from "../updater";
 
 export function Settings({ dark, onToggleTheme, notify, go, onLang }: { dark: boolean; onToggleTheme: () => void; notify: (t: string) => void; go: (route: string) => void; onLang?: (l: Lang) => void }) {
   const lang = getLang();
@@ -19,6 +19,7 @@ export function Settings({ dark, onToggleTheme, notify, go, onLang }: { dark: bo
   const [report, setReport] = useState("");
   const update = useUpdate();
   const [auto, setAuto] = useState(autoCheck());
+  const [models, setModels] = useState(autoModels());
   const [version, setVersion] = useState("");
   useEffect(() => { currentVersion().then(setVersion).catch(() => {}); }, []);
 
@@ -111,6 +112,13 @@ export function Settings({ dark, onToggleTheme, notify, go, onLang }: { dark: bo
           <div className="seg" role="group" aria-label={t("Check for updates automatically")}>
             <button aria-pressed={auto} onClick={() => { setAutoCheck(true); setAuto(true); }}>{t("On")}</button>
             <button aria-pressed={!auto} onClick={() => { setAutoCheck(false); setAuto(false); }}>{t("Off")}</button>
+          </div>
+        </div>
+        <div className="issue">
+          <div><b>{t("Fetch new models automatically")}</b><p>{t("When the app starts, and again when you return to it after 6 hours. Only gateways used by apps you set up here. Uses no tokens; you choose when to switch.")}</p></div>
+          <div className="seg" role="group" aria-label={t("Fetch new models automatically")}>
+            <button aria-pressed={models} onClick={() => { setAutoModels(true); setModels(true); }}>{t("On")}</button>
+            <button aria-pressed={!models} onClick={() => { setAutoModels(false); setModels(false); }}>{t("Off")}</button>
           </div>
         </div>
       </div>

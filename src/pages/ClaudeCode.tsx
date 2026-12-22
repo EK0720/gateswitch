@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, ClaudeCurrent, errText, Provider, Scan } from "../api";
+import { api, ClaudeCurrent, errText, onModelsChanged, Provider, Scan } from "../api";
 import { Icon } from "../icons";
 import { locale, t, tr } from "../i18n";
-import { groupOf, statusText } from "./ModelTable";
+import { groupOf } from "./ModelTable";
+import { ModelField } from "./AddModel";
 import { HeaderHelp } from "./HeaderHelp";
 import { QuotaWatchAction } from "./QuotaWatch";
 
@@ -29,7 +30,8 @@ export function ClaudeCode({ scan, notify, goProviders }: { scan: Scan | null; n
     Promise.all([api.listProviders(), api.claudeCurrent()]).then(([ps, cur]) => {
       setProviders(ps);
       setCurrent(cur);
-      const fromConfig = cur.base_url ? ps.find((p) => root(p.base_url) === root(cur.base_url)) : undefined;
+      // URL and key both match; fall back to the URL alone (the saved key was changed since).
+      const fromConfig = ps.find((p) => p.id === cur.provider_id) ?? (cur.base_url ? ps.find((p) => root(p.base_url) === root(cur.base_url)) : undefined);
       const pick = fromConfig ?? ps.find((p) => p.has_key) ?? ps[0];
       if (pick) setProviderId(pick.id);
       if (cur.model) setModel(cur.model);
@@ -43,6 +45,7 @@ export function ClaudeCode({ scan, notify, goProviders }: { scan: Scan | null; n
   const models = provider?.models ?? [];
   // A quota check may have stored a fresh result for the card.
   const reloadProviders = () => { api.listProviders().then(setProviders).catch(() => {}); };
+  useEffect(() => onModelsChanged(reloadProviders), []);
   useEffect(() => {
     if (provider && models.length && !models.includes(model)) {
       setModel(models.find((m) => /claude.*opus/i.test(m)) ?? models.find((m) => /claude/i.test(m)) ?? models[0]);
@@ -129,17 +132,8 @@ export function ClaudeCode({ scan, notify, goProviders }: { scan: Scan | null; n
             ))}
           </select>
         </div>
-        <div className="field">
-          <label htmlFor="cc-model">Model{!models.length ? <small>{t("Models not fetched, type one")}</small> : probe && probe.status !== "quota" ? <small>{statusText(probe)}</small> : null}</label>
-          {models.length ? (
-            <select id="cc-model" className="select" value={model} onChange={(e) => setModel(e.target.value)}>
-              {!models.includes(model) && model && <option value={model}>{model}</option>}
-              {models.map((m) => <option key={m}>{m}</option>)}
-            </select>
-          ) : (
-            <input id="cc-model" className="input" placeholder="claude-opus-5.5[1m]" value={model} onChange={(e) => setModel(e.target.value.trim())} />
-          )}
-        </div>
+        <ModelField id="cc-model" label="Model" placeholder="claude-opus-5.5[1m]" provider={provider} model={model} notify={notify} onModel={setModel}
+          onProvider={(p) => setProviders((ps) => ps?.map((x) => (x.id === p.id ? p : x)) ?? ps)} />
         <div className="field">
           <label>{t("Only gateway models in /model")}<small>{picker ? t("{n} models, Claude's built-in models hidden", { n: models.length || 1 }) : t("Gateway models appear below the built-in models")}</small></label>
           <input type="checkbox" className="switch" checked={picker} onChange={(e) => setPicker(e.target.checked)} aria-label={t("Only gateway models in /model")} />

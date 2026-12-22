@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, errText, Provider } from "../api";
+import { api, errText, onModelsChanged, Provider } from "../api";
 import { Icon } from "../icons";
 import { locale, t } from "../i18n";
 import { Menu } from "./Menu";
 import { ModelTable } from "./ModelTable";
+import { AddModel } from "./AddModel";
 import { HeadersEditor } from "./HeadersEditor";
 import { PresetImport } from "./PresetImport";
 
@@ -22,6 +23,7 @@ export function Providers({ notify }: { notify: (t: string) => void }) {
   const [error, setError] = useState("");
   const [importing, setImporting] = useState(false);
   const [editHeaders, setEditHeaders] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   async function exportPreset(p: Provider) {
     try {
@@ -41,7 +43,7 @@ export function Providers({ notify }: { notify: (t: string) => void }) {
     setItems(list);
     setSelected((s) => s ?? list[0]?.id ?? null);
   });
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); return onModelsChanged(load); }, []);
 
   async function save() {
     if (!draft) return;
@@ -141,7 +143,7 @@ export function Providers({ notify }: { notify: (t: string) => void }) {
       {items && items.length > 0 && (
         <div className="provs">
           {items.map((p) => (
-            <button key={p.id} className="prov" aria-pressed={p.id === selected} onClick={() => { setSelected(p.id); setEditHeaders(false); }}>
+            <button key={p.id} className="prov" aria-pressed={p.id === selected} onClick={() => { setSelected(p.id); setEditHeaders(false); setAdding(false); }}>
               <div className="top">
                 <span className="mono" style={{ background: color(p.id) }}>{mono(p.name)}</span>
                 <div><b>{p.name}</b><span className="url">{p.base_url.replace(/^https?:\/\//, "")}</span></div>
@@ -170,6 +172,7 @@ export function Providers({ notify }: { notify: (t: string) => void }) {
                 { label: t("Delete provider"), run: () => remove(current), danger: true },
               ]} />
               <button className="btn small" onClick={() => setDraft({ id: current.id, name: current.name, baseUrl: current.base_url, key: "" })}>{t("Edit")}</button>
+              <button className="btn small" title={t("Add a model the gateway does not list")} onClick={() => setAdding(true)}><Icon name="plus" />{t("Add model")}</button>
               <button className="btn small" disabled={!current.has_key || busy.startsWith("refresh")} onClick={() => refresh(current.id)}>
                 <Icon name="refresh" />{busy === "refresh:" + current.id ? t("Fetching…") : t("Fetch models")}
               </button>
@@ -178,6 +181,12 @@ export function Providers({ notify }: { notify: (t: string) => void }) {
           {editHeaders && (
             <HeadersEditor key={current.id} provider={current} onClose={() => setEditHeaders(false)}
               onSaved={async () => { setEditHeaders(false); await load(); notify(t("Headers saved. Set up Claude again to apply them.")); }} />
+          )}
+          {adding && (
+            <div className="hdr-edit">
+              <AddModel key={current.id} provider={current} notify={notify} onClose={() => setAdding(false)}
+                onAdded={() => setAdding(false)} />
+            </div>
           )}
           {error && !draft && <div className="banner err">{error}</div>}
           {current.models.length > 0 ? (

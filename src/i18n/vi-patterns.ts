@@ -1,5 +1,6 @@
 // English -> Vietnamese for backend messages that carry values.
 export const viPatterns: [RegExp, string][] = [
+  [/^(\S+) does not work yet, so (\S+) stays in use\. ?(.*)$/s, "$1 chưa chạy được nên vẫn dùng $2. $3"],
   // Usage insights (usage_analytics). The backend must emit these exact English templates.
   [/^(\d+) cache rewrites after idle gaps$/s, "$1 lần ghi lại cache sau khi nghỉ"],
   [/^A pause longer than 5 minutes lets the prompt cache expire, so the next turn writes the whole context again\. These rewrites cost (.+) tokens\.$/s, "Nghỉ quá 5 phút làm prompt cache hết hạn, lượt kế tiếp phải ghi lại toàn bộ context. Các lần ghi lại này tốn $1 token."],

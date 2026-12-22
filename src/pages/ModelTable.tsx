@@ -93,6 +93,17 @@ export function ModelTable({ provider, notify, onChange }: { provider: Provider;
     }
   }
 
+  async function removeModel(m: string) {
+    setError("");
+    try {
+      await api.removeModel(provider.id, m);
+      setPicked((p) => p.filter((x) => x !== m));
+      onChange();
+    } catch (e) {
+      setError(errText(e));
+    }
+  }
+
   async function run() {
     setRunning(true); setError("");
     try {
@@ -201,6 +212,11 @@ export function ModelTable({ provider, notify, onChange }: { provider: Provider;
                     <td className="mname">
                       <span className="mid" title={m}>{m}</span>
                       {inUse.includes(m) && <b className="tag">Codex</b>}
+                      {provider.custom?.includes(m) && (
+                        <span className="tag muted-tag" title={t("The gateway does not list this model")}>
+                          {t("Added by hand")} <button className="link" aria-label={t("Remove {name}", { name: m })} title={t("Remove {name}", { name: m })} onClick={() => removeModel(m)}>×</button>
+                        </span>
+                      )}
                       {caps[m] && <CapPills caps={caps[m]} />}
                     </td>
                     <td>

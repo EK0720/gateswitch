@@ -110,6 +110,8 @@ pub fn classify(code: u16, body: &str) -> (Status, String) {
     }
     let status = match code {
         429 | 402 => Status::Quota,
+        // Routers such as 9router wrap the upstream's 404 in a 5xx.
+        _ if body.contains("not_found_error") || body.contains("model_not_found") => Status::Missing,
         _ if quota_words(&msg) => Status::Quota,
         401 | 403 => Status::Auth,
         404 => Status::Missing,
@@ -437,6 +439,11 @@ mod tests {
         assert_eq!(classify(403, "forbidden").0, Status::Auth);
         assert_eq!(classify(404, "").0, Status::Missing);
         assert_eq!(classify(502, "bad gateway").0, Status::Upstream);
+        // A mistyped name through 9router: 503 around Anthropic's 404. The hint must survive.
+        let wrapped = r#"{"error":{"message":"[claude/claude-opus-5.6] [404]: {\"type\":\"error\",\"error\":{\"type\":\"not_found_error\",\"message\":\"model: claude-opus-5.6 was not found. Did you mean claude-opus-5-6?\"},\"request_id\":\"req_x\"} (reset after 2m)"}}"#;
+        let (s, m) = classify(503, wrapped);
+        assert_eq!(s, Status::Missing);
+        assert!(m.contains("Did you mean claude-opus-5-6?"), "{m}");
         assert_eq!(classify(400, r#"{"error":{"message":"bad param"}}"#), (Status::Error, "HTTP 400: bad param".into()));
     }
 

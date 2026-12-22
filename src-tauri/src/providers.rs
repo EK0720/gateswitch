@@ -15,6 +15,10 @@ pub struct Provider {
     pub base_url: String,
     #[serde(default)]
     pub models: Vec<String>,
+    /// Models typed by hand because the gateway accepts but does not list them.
+    /// Always a subset of `models`; kept when the list is fetched again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom: Vec<String>,
     #[serde(default)]
     pub latency_ms: Option<u64>,
     #[serde(default)]
@@ -52,6 +56,14 @@ pub struct ModelInfo {
 
 pub struct Providers {
     path: PathBuf,
+}
+
+/// Every change reads the file, edits it and writes it back. Hold this meanwhile,
+/// so a background refresh cannot drop what the user just saved (or the reverse).
+static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn write_lock() -> std::sync::MutexGuard<'static, ()> {
+    WRITE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn account(id: &str) -> String {
@@ -109,6 +121,7 @@ impl Providers {
 
     /// Add or update. `key: None` keeps the stored key.
     pub fn upsert(&self, id: Option<&str>, name: &str, base_url: &str, key: Option<&str>, vault: &dyn Vault) -> Result<Provider, String> {
+        let _guard = write_lock();
         let name = name.trim();
         if name.is_empty() {
             return Err("Enter a provider name".into());
@@ -135,6 +148,7 @@ impl Providers {
             Some(p) => {
                 if p.base_url != base_url {
                     p.models.clear();
+                    p.custom.clear();
                     p.info.clear();
                     p.probes.clear();
                     p.effort_levels = None;
@@ -145,7 +159,7 @@ impl Providers {
                 p.clone()
             }
             None => {
-                let p = Provider { id: id.clone(), name: name.into(), base_url, models: vec![], latency_ms: None, checked_at: None, info: BTreeMap::new(), probes: BTreeMap::new(), codex_name: None, codex_env: None, headers: BTreeMap::new(), effort_levels: None, has_key: false };
+                let p = Provider { id: id.clone(), name: name.into(), base_url, models: vec![], custom: vec![], latency_ms: None, checked_at: None, info: BTreeMap::new(), probes: BTreeMap::new(), codex_name: None, codex_env: None, headers: BTreeMap::new(), effort_levels: None, has_key: false };
                 items.push(p.clone());
                 p
             }
@@ -155,14 +169,33 @@ impl Providers {
     }
 
     pub fn remove(&self, id: &str, vault: &dyn Vault) -> Result<(), String> {
+        let _guard = write_lock();
         let items: Vec<Provider> = self.list(vault).into_iter().filter(|p| p.id != id).collect();
         self.save(&items)?;
         vault.delete(&account(id))
     }
 
-    pub fn set_models(&self, id: &str, models: Vec<String>, info: BTreeMap<String, ModelInfo>, latency_ms: u64, vault: &dyn Vault) -> Result<Provider, String> {
+    /// Store a list fetched in the background, unless the provider was pointed at
+    /// another gateway meanwhile. Returns the models that are new.
+    pub fn merge_fetched(&self, fetched_from: &Provider, models: Vec<String>, info: BTreeMap<String, ModelInfo>, latency_ms: u64, vault: &dyn Vault) -> Result<Vec<String>, String> {
+        let now = self.get(&fetched_from.id, vault)?;
+        if now.base_url != fetched_from.base_url {
+            return Ok(vec![]);
+        }
+        let new = models.iter().filter(|m| !now.models.contains(m)).cloned().collect();
+        self.set_models(&now.id, models, info, latency_ms, vault)?;
+        Ok(new)
+    }
+
+    /// Store a fetched list. Hand-added models stay; once the gateway lists one
+    /// itself it is no longer marked as hand-added.
+    pub fn set_models(&self, id: &str, mut models: Vec<String>, info: BTreeMap<String, ModelInfo>, latency_ms: u64, vault: &dyn Vault) -> Result<Provider, String> {
+        let _guard = write_lock();
         let mut items = self.list(vault);
         let p = items.iter_mut().find(|p| p.id == id).ok_or("Provider not found")?;
+        p.custom.retain(|m| !models.contains(m));
+        models.extend(p.custom.iter().cloned());
+        sort_ids(&mut models);
         p.probes.retain(|m, _| models.contains(m));
         p.models = models;
         p.info = info;
@@ -173,8 +206,42 @@ impl Providers {
         Ok(out)
     }
 
+    /// Add a model by hand. A model already in the list is left as it is.
+    pub fn add_model(&self, id: &str, model: &str, vault: &dyn Vault) -> Result<Provider, String> {
+        let _guard = write_lock();
+        let model = model.trim();
+        crate::codex::validate_model(model)?;
+        let mut items = self.list(vault);
+        let p = items.iter_mut().find(|p| p.id == id).ok_or("Provider not found")?;
+        if !p.models.iter().any(|m| m == model) {
+            p.models.push(model.into());
+            sort_ids(&mut p.models);
+            p.custom.push(model.into());
+        }
+        let out = p.clone();
+        self.save(&items)?;
+        Ok(out)
+    }
+
+    /// Remove a hand-added model. Models the gateway lists cannot be removed.
+    pub fn remove_model(&self, id: &str, model: &str, vault: &dyn Vault) -> Result<Provider, String> {
+        let _guard = write_lock();
+        let mut items = self.list(vault);
+        let p = items.iter_mut().find(|p| p.id == id).ok_or("Provider not found")?;
+        if !p.custom.iter().any(|m| m == model) {
+            return Err("Only models added by hand can be removed".into());
+        }
+        p.custom.retain(|m| m != model);
+        p.models.retain(|m| m != model);
+        p.probes.remove(model);
+        let out = p.clone();
+        self.save(&items)?;
+        Ok(out)
+    }
+
     /// Replace the provider's custom headers (empty map = none).
     pub fn set_headers(&self, id: &str, headers: BTreeMap<String, String>, vault: &dyn Vault) -> Result<Provider, String> {
+        let _guard = write_lock();
         crate::headers::validate(&headers)?;
         let mut items = self.list(vault);
         let p = items.iter_mut().find(|p| p.id == id).ok_or("Provider not found")?;
@@ -186,6 +253,7 @@ impl Providers {
 
     /// Override the Codex provider name / env var (empty = default from host).
     pub fn set_codex_names(&self, id: &str, name: Option<String>, env: Option<String>, vault: &dyn Vault) -> Result<Provider, String> {
+        let _guard = write_lock();
         let name = name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let env = env.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         if let Some(n) = &name { crate::codex::valid_name(n)?; }
@@ -201,6 +269,7 @@ impl Providers {
 
     /// Remember whether this gateway accepts reasoning.effort from Codex.
     pub fn set_effort_levels(&self, id: &str, on: Option<bool>, vault: &dyn Vault) -> Result<Provider, String> {
+        let _guard = write_lock();
         let mut items = self.list(vault);
         let p = items.iter_mut().find(|p| p.id == id).ok_or("Provider not found")?;
         p.effort_levels = on;
@@ -211,6 +280,7 @@ impl Providers {
 
     /// Merge probe results (keeps older results for models not in this run).
     pub fn set_probes(&self, id: &str, results: Vec<(String, crate::probe::Probe)>, vault: &dyn Vault) -> Result<Provider, String> {
+        let _guard = write_lock();
         let mut items = self.list(vault);
         let p = items.iter_mut().find(|p| p.id == id).ok_or("Provider not found")?;
         for (m, r) in results {
@@ -220,6 +290,11 @@ impl Providers {
         self.save(&items)?;
         Ok(Provider { has_key: vault.get(&account(id)).is_some(), ..out })
     }
+}
+
+fn sort_ids(ids: &mut Vec<String>) {
+    ids.sort_by_key(|s| s.to_lowercase());
+    ids.dedup();
 }
 
 /// owned_by / capabilities per model, when the gateway reports them (9router does).
@@ -255,8 +330,7 @@ pub fn parse_models(body: &serde_json::Value) -> Result<Vec<String>, String> {
         .filter(|id| id.len() <= 256 && id.chars().all(|c| c.is_ascii_alphanumeric() || "_./:@+[]-".contains(c)))
         .map(String::from)
         .collect();
-    ids.sort_by_key(|s| s.to_lowercase());
-    ids.dedup();
+    sort_ids(&mut ids);
     if ids.is_empty() {
         return Err("Gateway returned no models".into());
     }
@@ -311,6 +385,41 @@ mod tests {
         assert_eq!(again.id, "9router-2");
         ps.remove("9router", &v).unwrap();
         assert!(v.get(&account("9router")).is_none());
+    }
+
+    #[test]
+    fn hand_added_models_survive_a_fetch() {
+        let dir = tempfile::tempdir().unwrap();
+        let ps = Providers::new(dir.path().into());
+        let v = Mem::default();
+        ps.upsert(None, "gw", "https://x.dev/v1", Some("k"), &v).unwrap();
+        let fetch = |ids: &[&str]| ps.set_models("gw", ids.iter().map(|s| s.to_string()).collect(), BTreeMap::new(), 1, &v).unwrap();
+        fetch(&["cc/claude-opus-5-5", "gpt-6"]);
+        let p = ps.add_model("gw", " cc/claude-opus-5-6 ", &v).unwrap();
+        assert_eq!(p.models, ["cc/claude-opus-5-5", "cc/claude-opus-5-6", "gpt-6"]);
+        assert_eq!(p.custom, ["cc/claude-opus-5-6"]);
+        // Already listed: nothing changes. Bad IDs are refused.
+        assert_eq!(ps.add_model("gw", "gpt-6", &v).unwrap(), p);
+        assert!(ps.add_model("gw", "bad id", &v).is_err());
+        assert!(ps.add_model("gw", " ", &v).is_err());
+        // Not listed by the gateway yet: kept.
+        assert_eq!(fetch(&["cc/claude-opus-5-5"]).models, ["cc/claude-opus-5-5", "cc/claude-opus-5-6"]);
+        assert!(ps.remove_model("gw", "cc/claude-opus-5-5", &v).is_err());
+        // Listed now: an ordinary model, no duplicate.
+        let p = fetch(&["cc/claude-opus-5-6"]);
+        assert_eq!(p.models, ["cc/claude-opus-5-6"]);
+        assert!(p.custom.is_empty());
+        ps.add_model("gw", "x", &v).unwrap();
+        assert_eq!(ps.remove_model("gw", "x", &v).unwrap().models, ["cc/claude-opus-5-6"]);
+        // Background refresh: reports what is new, and drops a list from a gateway no longer used.
+        let old = ps.get("gw", &v).unwrap();
+        assert_eq!(ps.merge_fetched(&old, vec!["cc/claude-opus-5-6".into(), "new".into()], BTreeMap::new(), 1, &v).unwrap(), ["new"]);
+        // Another gateway: the typed names no longer apply.
+        ps.add_model("gw", "x", &v).unwrap();
+        let p = ps.upsert(Some("gw"), "gw", "https://y.dev/v1", None, &v).unwrap();
+        assert!(p.models.is_empty() && p.custom.is_empty());
+        assert!(ps.merge_fetched(&old, vec!["late".into()], BTreeMap::new(), 1, &v).unwrap().is_empty());
+        assert!(ps.get("gw", &v).unwrap().models.is_empty());
     }
 
     #[test]

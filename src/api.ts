@@ -16,6 +16,8 @@ export type Provider = {
   latency_ms: number | null; checked_at: string | null; has_key: boolean;
   info: Record<string, ModelInfo>; probes: Record<string, Probe>;
   headers?: Record<string, string>;
+  /** Models added by hand; also present in `models`. */
+  custom?: string[];
   /** Codex may send reasoning.effort: true/false once tested or chosen, absent = unknown. */
   effort_levels?: boolean | null;
 };
@@ -23,11 +25,14 @@ export type CodexCurrent = { model: string; provider: string; base_url: string; 
 export type CodexNames = { key: string; env: string; old_keys: string[]; old_envs: string[] };
 export type CodexRequest = { provider_id: string; model: string; effort: string | null; catalog: boolean; images: boolean; levels: boolean };
 
-export type ClaudeCurrent = { model: string; base_url: string; auth: string; effort: string; picker: boolean; warnings: string[] };
+export type ClaudeCurrent = { model: string; base_url: string; provider_id: string; auth: string; effort: string; picker: boolean; warnings: string[] };
 export type ClaudeRequest = { provider_id: string; model: string; auth: string | null; effort: string | null; picker: boolean };
 
+/** A newer model of the line an app set up here is using. */
+export type UpgradeOffer = { app: "claude-code" | "claude-desktop"; provider_id: string; provider_name: string; from: string; to: string; from_label: string; to_label: string };
+
 export type DesktopEntry = { id: string; ours: boolean; name: string; base_url: string; auth: string; has_key: boolean; default_model: string; model_count: number; discovery: boolean | null; headers: number; applied: boolean };
-export type DesktopCurrent = { entries: DesktopEntry[]; effective: string | null; warnings: string[] };
+export type DesktopCurrent = { entries: DesktopEntry[]; effective: string | null; provider_id: string; warnings: string[] };
 export type DesktopRequest = { provider_id: string; model: string; auth: string | null; one_m: boolean; all_models: boolean };
 
 export type ImageGuidance = { path: string; installed: boolean; outdated: boolean; models: Record<string, string> };
@@ -243,6 +248,27 @@ function probeModelsPreview(id: string, models: string[] | null): Promise<Provid
   return new Promise((r) => setTimeout(() => r({ ...p, probes: { ...p.probes } }), 1200));
 }
 
+// Model lists or the model an app uses changed: open pages reload what they show.
+const MODELS_CHANGED = "models-changed";
+export function onModelsChanged(cb: () => void): () => void {
+  window.addEventListener(MODELS_CHANGED, cb);
+  return () => window.removeEventListener(MODELS_CHANGED, cb);
+}
+function changed<T>(p: Promise<T>): Promise<T> {
+  return p.then((v) => { window.dispatchEvent(new Event(MODELS_CHANGED)); return v; });
+}
+
+let sampleClaudeModel = "claude-opus-5-5";
+let sampleDesktopModel = "claude-opus-5-5";
+let sampleSkipped: string[] = [];
+const sampleOffers = (): UpgradeOffer[] => {
+  const to = "claude-opus-5-6";
+  if (!sampleProviders[0]?.models.includes(to)) return [];
+  const apps: [UpgradeOffer["app"], string][] = [["claude-code", sampleClaudeModel], ["claude-desktop", sampleDesktopModel]];
+  return apps.filter(([app, model]) => model !== to && !sampleSkipped.includes(app))
+    .map(([app, from]) => ({ app, provider_id: "northwind", provider_name: "Northwind AI", from, to, from_label: "Opus 5.5", to_label: "Opus 5.6" }));
+};
+
 export const api = {
   scan: (): Promise<Scan> => (inTauri ? invoke("scan") : preview(sample)),
   history: (): Promise<Change[]> => (inTauri ? invoke("history") : preview([])),
@@ -267,7 +293,35 @@ export const api = {
     return preview(undefined);
   },
   refreshModels: (id: string): Promise<Provider> =>
-    inTauri ? invoke("refresh_models", { id }) : preview(sampleProviders.find((p) => p.id === id)!),
+    changed(inTauri ? invoke<Provider>("refresh_models", { id }) : preview(sampleProviders.find((p) => p.id === id)!)),
+  /** Fetch the lists of the gateways that set-up apps use. Returns what is new. */
+  modelsAutorefresh: (): Promise<{ provider_name: string; models: string[] }[]> =>
+    changed(inTauri ? invoke<{ provider_name: string; models: string[] }[]>("models_autorefresh") : preview([])),
+  upgradeOffers: (): Promise<UpgradeOffer[]> => (inTauri ? invoke("upgrade_offers") : preview(sampleOffers())),
+  upgradeSkip: (app: string, providerId: string, to: string): Promise<void> => {
+    if (inTauri) return invoke("upgrade_skip", { app, providerId, to });
+    sampleSkipped.push(app);
+    return preview(undefined);
+  },
+  upgradeApply: (app: string, to: string): Promise<{ change: Change; message: string }> => {
+    if (inTauri) return changed(invoke<{ change: Change; message: string }>("upgrade_apply", { app, to }));
+    if (app === "claude-desktop") sampleDesktopModel = to; else sampleClaudeModel = to;
+    return changed(preview({ change: { id: "u", time: new Date().toISOString(), title: "Switch Claude Code model", detail: "", files: [], undone: false }, message: "Claude Code switched. New sessions use the new model." }));
+  },
+
+  addModel: (id: string, model: string, force: boolean): Promise<Provider> => {
+    if (inTauri) return changed(invoke<Provider>("add_model", { id, model, force }));
+    if (!force && model.includes("5.6")) return preview(null).then(() => { throw `HTTP 404: model: ${model} was not found. Did you mean ${model.replace("5.6", "5-6")}?`; });
+    sampleProviders = sampleProviders.map((p) => (p.id !== id || p.models.includes(model) ? p
+      : { ...p, models: [...p.models, model].sort(), custom: [...(p.custom ?? []), model], probes: force ? p.probes : { ...p.probes, [model]: ok(850) } }));
+    return changed(preview(sampleProviders.find((p) => p.id === id)!));
+  },
+  removeModel: (id: string, model: string): Promise<Provider> => {
+    if (inTauri) return changed(invoke<Provider>("remove_model", { id, model }));
+    sampleProviders = sampleProviders.map((p) => (p.id !== id ? p
+      : { ...p, models: p.models.filter((m) => m !== model), custom: p.custom?.filter((m) => m !== model) }));
+    return changed(preview(sampleProviders.find((p) => p.id === id)!));
+  },
 
   probeOne: (id: string, model: string): Promise<Provider> => {
     if (inTauri) return invoke("probe_models", { id, models: [model] });
@@ -280,7 +334,7 @@ export const api = {
   },
 
   claudeCurrent: (): Promise<ClaudeCurrent> =>
-    inTauri ? invoke("claude_current") : preview({ model: "claude-opus-5-5", base_url: "https://api.northwind.example", auth: "bearer", effort: "", picker: true, warnings: [] }),
+    inTauri ? invoke("claude_current") : preview({ model: sampleClaudeModel, base_url: "https://api.northwind.example", provider_id: "northwind", auth: "bearer", effort: "", picker: true, warnings: [] }),
   claudeSetup: (req: ClaudeRequest): Promise<{ change: Change; message: string }> =>
     inTauri ? invoke("claude_setup", { req }) : preview({ change: { id: "y", time: new Date().toISOString(), title: "Setup Claude Code", detail: "", files: [], undone: false }, message: "Claude Code set up" }),
 
@@ -296,7 +350,7 @@ export const api = {
     inTauri ? invoke("set_codex_names", { id, name, env }) : preview({ key: name || "gateway", env: env || "GATEWAY_API_KEY", old_keys: [], old_envs: [] }),
 
   claudeDesktopCurrent: (): Promise<DesktopCurrent> =>
-    inTauri ? invoke("claude_desktop_current") : preview({ entries: [{ id: "e0", ours: false, name: "Default", base_url: "https://api.anthropic.com", auth: "bearer", has_key: true, default_model: "", model_count: 0, discovery: true, headers: 0, applied: false }, { id: "e1", ours: true, name: "", base_url: "https://api.northwind.example/v1", auth: "bearer", has_key: true, default_model: "claude-opus-5-5", model_count: 9, discovery: null, headers: 2, applied: true }], effective: "e1", warnings: [] }),
+    inTauri ? invoke("claude_desktop_current") : preview({ entries: [{ id: "e0", ours: false, name: "Default", base_url: "https://api.anthropic.com", auth: "bearer", has_key: true, default_model: "", model_count: 0, discovery: true, headers: 0, applied: false }, { id: "e1", ours: true, name: "", base_url: "https://api.northwind.example/v1", auth: "bearer", has_key: true, default_model: sampleDesktopModel, model_count: 9, discovery: null, headers: 2, applied: true }], provider_id: "northwind", effective: "e1", warnings: [] }),
   claudeDesktopRestart: (): Promise<string> => (inTauri ? invoke("claude_desktop_restart") : preview("Restarted Claude Desktop")),
   codexDesktopRestart: (force: boolean): Promise<string> =>
     inTauri ? invoke("codex_desktop_restart", { force }) : preview("Restarted Codex Desktop"),

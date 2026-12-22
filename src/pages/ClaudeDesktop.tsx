@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { api, DesktopCurrent, errText, Provider, Scan } from "../api";
+import { api, DesktopCurrent, errText, onModelsChanged, Provider, Scan } from "../api";
 import { Icon } from "../icons";
 import { locale, t, tr } from "../i18n";
 import { Info } from "./Info";
 import { Menu } from "./Menu";
-import { groupOf, statusText } from "./ModelTable";
+import { groupOf } from "./ModelTable";
+import { ModelField } from "./AddModel";
 import { HeaderHelp } from "./HeaderHelp";
 
 const AUTHS = [["bearer", "Bearer"], ["x-api-key", "x-api-key"]] as const;
@@ -30,16 +31,30 @@ export function ClaudeDesktop({ scan, notify, goProviders }: { scan: Scan | null
     Promise.all([api.listProviders(), api.claudeDesktopCurrent()]).then(([ps, cur]) => {
       setProviders(ps);
       setCurrent(cur);
+      // Start from the configuration in use, so Set up again keeps its model.
+      const used = cur.entries.find((e) => e.applied && e.ours);
+      const from = used && ps.find((p) => p.id === cur.provider_id);
+      if (from && used.default_model) {
+        setProviderId(from.id);
+        setModel(used.default_model);
+        if (used.auth) setAuth(used.auth);
+        setAllModels(used.model_count !== 1);
+        return;
+      }
       const pick = ps.find((p) => p.has_key) ?? ps[0];
       if (pick) setProviderId(pick.id);
       if (pick?.models.length) setModel(pick.models.find((m) => /claude/i.test(m)) ?? pick.models[0]);
     });
   }, []);
 
+  // A background fetch or a model added elsewhere.
+  useEffect(() => onModelsChanged(() => { api.listProviders().then(setProviders).catch(() => {}); }), []);
+
   const provider = providers?.find((p) => p.id === providerId);
   const models = provider?.models ?? [];
   useEffect(() => {
-    if (provider && models.length && !models.includes(model)) {
+    const inUse = current?.entries.find((e) => e.applied && e.ours)?.default_model;
+    if (provider && models.length && !models.includes(model) && !(providerId === current?.provider_id && model === inUse)) {
       setModel(models.find((m) => /claude.*opus/i.test(m)) ?? models.find((m) => /claude/i.test(m)) ?? models[0]);
     }
   }, [providerId, models.length]);
@@ -181,17 +196,8 @@ export function ClaudeDesktop({ scan, notify, goProviders }: { scan: Scan | null
             ))}
           </select>
         </div>
-        <div className="field">
-          <label htmlFor="cd-model">{t("Default model")}{!models.length ? <small>{t("Models not fetched, type one")}</small> : probe && probe.status !== "quota" ? <small>{statusText(probe)}</small> : null}</label>
-          {models.length ? (
-            <select id="cd-model" className="select" value={model} onChange={(e) => setModel(e.target.value)}>
-              {!models.includes(model) && model && <option value={model}>{model}</option>}
-              {models.map((m) => <option key={m}>{m}</option>)}
-            </select>
-          ) : (
-            <input id="cd-model" className="input" placeholder="cc/claude-opus-5.5[1m]" value={model} onChange={(e) => setModel(e.target.value.trim())} />
-          )}
-        </div>
+        <ModelField id="cd-model" label={t("Default model")} placeholder="cc/claude-opus-5.5[1m]" provider={provider} model={model} notify={notify} onModel={setModel}
+          onProvider={(p) => setProviders((ps) => ps?.map((x) => (x.id === p.id ? p : x)) ?? ps)} />
         <div className="field">
           <label>{t("Full model list")}<small>{allModels ? t("{n} models in the menu", { n: models.length || 1 }) : t("Default model only")}</small></label>
           <input type="checkbox" className="switch" checked={allModels} onChange={(e) => setAllModels(e.target.checked)} aria-label={t("Full model list")} />

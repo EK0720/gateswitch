@@ -18,6 +18,7 @@ mod providers;
 mod quota_watch;
 mod secrets;
 mod store;
+mod upgrade;
 mod usage;
 mod usage_live;
 mod usage_prefs;
@@ -78,6 +79,41 @@ fn remove_provider(id: String) -> Result<(), String> {
     providers().remove(&id, &Keychain)
 }
 
+/// Add a model the gateway accepts but does not list. One small request checks the
+/// name first: a name the gateway does not know is not saved, and its reason
+/// (often "did you mean …") is returned. `force` saves without asking.
+#[tauri::command]
+async fn add_model(id: String, model: String, force: bool) -> Result<providers::Provider, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let model = model.trim().to_string();
+        codex::validate_model(&model)?;
+        let ps = providers();
+        let p = ps.get(&id, &Keychain)?;
+        if p.models.contains(&model) {
+            return Ok(p);
+        }
+        let result = match Keychain.get(&providers::account(&id)) {
+            Some(key) if !force => Some(probe::probe_one(&probe::agent(), &p.base_url, &key, &model)),
+            _ => None,
+        };
+        if let Some(r) = result.as_ref().filter(|r| r.status == probe::Status::Missing) {
+            return Err(r.message.clone());
+        }
+        let saved = ps.add_model(&id, &model, &Keychain)?;
+        match result {
+            Some(r) => ps.set_probes(&id, vec![(model, r)], &Keychain),
+            None => Ok(saved),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn remove_model(id: String, model: String) -> Result<providers::Provider, String> {
+    providers().remove_model(&id, &model, &Keychain)
+}
+
 /// Network call: run off the main thread so the window stays responsive.
 #[tauri::command]
 async fn refresh_models(id: String) -> Result<providers::Provider, String> {
@@ -124,13 +160,134 @@ fn tool_models() -> Vec<(String, String)> {
         out.push((cx.provider_id, cx.model));
     }
     let cc = claude_current();
-    if !cc.base_url.is_empty() {
-        let root = claude::base_root(&cc.base_url);
-        if let Some(p) = providers().list(&Keychain).into_iter().find(|p| claude::base_root(&p.base_url) == root) {
-            out.push((p.id, cc.model));
+    if !cc.provider_id.is_empty() {
+        out.push((cc.provider_id, cc.model));
+    }
+    out
+}
+
+// ---------------------------------------------------------------- newer models
+
+/// Apps set up through this tool and the saved gateway each one uses. An app that
+/// was never set up here, was restored, or was configured by hand is not listed.
+fn links() -> Vec<upgrade::Link> {
+    let saved = providers().list(&Keychain);
+    let key_of = |id: &str| Keychain.get(&providers::account(id));
+    let mut out = vec![];
+
+    // Codex: our provider table, and the key its variable holds.
+    let cx = codex_current();
+    if !cx.provider_id.is_empty() && !cx.env_key.is_empty() {
+        let key = UserEnv.get(&cx.env_key).unwrap_or_default();
+        if let Some(p) = upgrade::match_provider(&saved, &cx.base_url, &key, &key_of) {
+            out.push(upgrade::Link { app: "codex", provider: p.clone(), model: cx.model });
+        }
+    }
+    // Claude Code: settings.json carries no mark of ours, so the change history says who set it up.
+    let cc = claude_current();
+    let ours = || store().history().iter().any(|c| c.title == "Setup Claude Code" && !c.undone);
+    if let Some(p) = saved.iter().find(|p| p.id == cc.provider_id).filter(|_| ours()) {
+        out.push(upgrade::Link { app: "claude-code", provider: p.clone(), model: cc.model });
+    }
+    if let Some((_, e)) = desktop_applied() {
+        let id = claude_desktop_current().provider_id;
+        if let Some(p) = saved.iter().find(|p| p.id == id) {
+            out.push(upgrade::Link { app: "claude-desktop", provider: p.clone(), model: e.default_model });
         }
     }
     out
+}
+
+/// The Claude Desktop entry in use, when this tool made it and no policy overrides it.
+fn desktop_applied() -> Option<(std::path::PathBuf, desktop::Entry)> {
+    if desktop::policy_override().is_some() {
+        return None;
+    }
+    let dir = desktop::library_dir()?;
+    let e = desktop::read_current(Some(&dir)).entries.into_iter().find(|e| e.applied && e.ours)?;
+    Some((dir, e))
+}
+
+#[derive(Serialize)]
+struct NewModels {
+    provider_name: String,
+    models: Vec<String>,
+}
+
+/// Fetch the model list of the gateways that set-up apps use (nothing else), one
+/// after another. A gateway that fails keeps its old list. Sends no prompt.
+#[tauri::command]
+async fn models_autorefresh() -> Result<Vec<NewModels>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let ps = providers();
+        let mut seen: Vec<String> = vec![];
+        let mut out = vec![];
+        for p in links().into_iter().map(|l| l.provider) {
+            if seen.contains(&p.id) {
+                continue;
+            }
+            seen.push(p.id.clone());
+            let Some(key) = Keychain.get(&providers::account(&p.id)) else { continue };
+            let Ok((models, info, ms)) = providers::fetch_models(&p.base_url, &key) else { continue };
+            let new = ps.merge_fetched(&p, models, info, ms, &Keychain)?;
+            if !new.is_empty() && !p.models.is_empty() {
+                out.push(NewModels { provider_name: p.name, models: new });
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Newer versions of the models that set-up apps use. Reads local files only.
+#[tauri::command]
+fn upgrade_offers() -> Vec<upgrade::Offer> {
+    let skipped = upgrade::skipped(&data_dir());
+    links().iter().filter_map(|l| upgrade::offer(l, &skipped)).collect()
+}
+
+#[tauri::command]
+fn upgrade_skip(app: String, provider_id: String, to: String) -> Result<(), String> {
+    upgrade::skip(&data_dir(), &app, &provider_id, &to)
+}
+
+/// Switch one app to the offered model. One small request checks the model first;
+/// unless it works, nothing is written.
+#[tauri::command]
+async fn upgrade_apply(app: String, to: String) -> Result<SetupResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        const CHANGED: &str = "The app's configuration changed meanwhile. Check it and try again.";
+        let find = || links().into_iter().find(|l| l.app == app && upgrade::newest(&l.provider, &l.model).as_deref() == Some(to.as_str())).ok_or(CHANGED);
+        let link = find()?;
+        let id = link.provider.id.clone();
+        let key = Keychain.get(&providers::account(&id)).ok_or("No key for this provider")?;
+        let r = probe::probe_one(&probe::agent(), &link.provider.base_url, &key, &to);
+        let _ = providers().set_probes(&id, vec![(to.clone(), r.clone())], &Keychain);
+        if r.status != probe::Status::Ok {
+            return Err(format!("{to} does not work yet, so {} stays in use. {}", link.model, r.message));
+        }
+        // The request may have taken a while: decide on what is on disk now.
+        let link = find()?;
+        if link.provider.id != id {
+            return Err(CHANGED.into());
+        }
+        let models = &link.provider.models;
+        let detail = format!("{} · {} → {to}", link.provider.name, link.model);
+        let (title, write, message) = if app == "claude-code" {
+            let path = claude::settings_path();
+            let before = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            let after = claude::switch_model(&before, &to, models)?;
+            ("Switch Claude Code model", (path, after.into_bytes()), "Claude Code switched. New sessions use the new model.")
+        } else {
+            let (dir, e) = desktop_applied().ok_or(CHANGED)?;
+            ("Switch Claude Desktop model", desktop::switch_model(&dir, &e.id, &to, models)?, "Claude Desktop switched. Quit and reopen the app to apply.")
+        };
+        let change = store().apply(title, &detail, &[write])?;
+        Ok(SetupResult { change, message: message.into() })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ---------------------------------------------------------------- quota watch
@@ -177,6 +334,13 @@ async fn claude_desktop_restart() -> Result<String, String> {
 fn claude_desktop_current() -> desktop::Current {
     let dir = desktop::library_dir();
     let mut cur = desktop::read_current(dir.as_deref());
+    if let (Some(dir), Some(e)) = (&dir, cur.entries.iter().find(|e| e.applied && e.ours)) {
+        let saved = providers().list(&Keychain);
+        let key_of = |id: &str| Keychain.get(&providers::account(id));
+        if let Some(p) = upgrade::match_provider(&saved, &e.base_url, &desktop::credential(dir, &e.id), &key_of) {
+            cur.provider_id = p.id.clone();
+        }
+    }
     if let Some(p) = desktop::policy_override() {
         cur.warnings.insert(0, format!("Claude Desktop is managed by a policy ({p}); local configuration is ignored."));
     }
@@ -361,7 +525,15 @@ fn codex_image_remove() -> Result<SetupResult, String> {
 #[tauri::command]
 fn claude_current() -> claude::Current {
     let text = std::fs::read_to_string(claude::settings_path()).unwrap_or_default();
-    claude::read_current(&text, &|n| UserEnv.get(n))
+    let mut cur = claude::read_current(&text, &|n| UserEnv.get(n));
+    if !cur.base_url.is_empty() {
+        let saved = providers().list(&Keychain);
+        let key_of = |id: &str| Keychain.get(&providers::account(id));
+        if let Some(p) = upgrade::match_provider(&saved, &cur.base_url, &claude::credential(&text), &key_of) {
+            cur.provider_id = p.id.clone();
+        }
+    }
+    cur
 }
 
 #[tauri::command]
@@ -654,7 +826,8 @@ pub fn run() {
         .on_window_event(usage_live::on_window_event)
         .invoke_handler(tauri::generate_handler![
             scan, history, undo,
-            list_providers, save_provider, remove_provider, set_provider_headers, refresh_models, probe_models,
+            list_providers, save_provider, remove_provider, set_provider_headers, refresh_models, add_model, remove_model, probe_models,
+            models_autorefresh, upgrade_offers, upgrade_skip, upgrade_apply,
             codex_current, codex_setup, claude_current, claude_setup,
             claude_desktop_current, claude_desktop_setup, claude_desktop_restart,
             orca_status, orca_sync, orca_restart, claude_desktop_remove, codex_names, set_codex_names, codex_desktop_restart,
@@ -671,6 +844,16 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    /// Read-only look at this machine: cargo test print_links -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn print_links() {
+        for l in super::links() {
+            println!("{} -> {} ({} models) model {}", l.app, l.provider.id, l.provider.models.len(), l.model);
+        }
+        println!("offers {:?}", super::upgrade_offers());
+    }
+
     /// Every "env:NAME" fix Doctor can offer must be accepted by clear_stale_env,
     /// or the Fix button only shows "not in the list allowed to be removed".
     #[test]

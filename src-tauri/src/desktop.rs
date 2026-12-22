@@ -58,6 +58,8 @@ pub struct Current {
     pub entries: Vec<Entry>,
     /// id of the applied entry, or reasons it isn't in effect.
     pub effective: Option<String>,
+    /// Saved provider the applied entry uses (made here; URL and key match), or "". Filled in by lib.rs.
+    pub provider_id: String,
     pub warnings: Vec<String>,
 }
 
@@ -184,7 +186,7 @@ pub fn read_current(dir: Option<&Path>) -> Current {
     if applied.is_empty() {
         warnings.push("No gateway configuration is applied.".into());
     }
-    Current { entries, effective, warnings }
+    Current { entries, effective, provider_id: String::new(), warnings }
 }
 
 /// Claude tier a gateway model id stands in for, so bare alias like `sonnet`
@@ -216,6 +218,61 @@ pub fn label(name: &str) -> String {
         .join(" ")
 }
 
+/// The app takes the first entry as its default model.
+fn default_first(model: &str, models: &[String]) -> Vec<String> {
+    std::iter::once(model.to_string()).chain(models.iter().filter(|m| *m != model).cloned()).collect()
+}
+
+fn model_item(m: &str, one_m: bool) -> Value {
+    let mut e = Map::new();
+    e.insert("name".into(), json!(m));
+    let l = label(m);
+    if l != *m {
+        e.insert("labelOverride".into(), json!(l));
+    }
+    if let Some(t) = family_tier(m) {
+        e.insert("anthropicFamilyTier".into(), json!(t));
+    }
+    if one_m && m.ends_with("[1m]") {
+        e.insert("supports1m".into(), json!(true));
+    }
+    Value::Object(e)
+}
+
+fn item_name(v: &Value) -> Option<&str> {
+    v.as_str().or_else(|| v.get("name")?.as_str())
+}
+
+/// Key of an entry. Never leaves the backend.
+pub fn credential(dir: &Path, id: &str) -> String {
+    read_json(&dir.join(format!("{id}.json")))
+        .ok()
+        .and_then(|d| d.get("inferenceGatewayApiKey")?.as_str().map(String::from))
+        .unwrap_or_default()
+}
+
+/// Change only the model list of an existing entry: `model` becomes the default,
+/// models already there keep their settings, new ones are added. An entry with a
+/// single model keeps a single model.
+pub fn switch_model(dir: &Path, id: &str, model: &str, models: &[String]) -> Result<(PathBuf, Vec<u8>), String> {
+    crate::codex::validate_model(model)?;
+    let path = dir.join(format!("{id}.json"));
+    let mut doc = read_json(&path)?;
+    let obj = doc.as_object_mut().ok_or("Entry is not a JSON object")?;
+    let old: Vec<Value> = obj.get("inferenceModels").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let list = if old.len() == 1 { vec![model.to_string()] } else { default_first(model, models) };
+    let mut long = old.iter().filter(|v| item_name(v).is_some_and(|n| n.ends_with("[1m]"))).peekable();
+    let one_m = long.peek().is_none() || long.any(|v| v.get("supports1m").is_some());
+    let items: Vec<Value> = list
+        .iter()
+        .map(|m| old.iter().find(|v| item_name(v) == Some(m)).cloned().unwrap_or_else(|| model_item(m, one_m)))
+        .collect();
+    obj.insert("inferenceModels".into(), Value::Array(items));
+    let mut bytes = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
+    bytes.push(b'\n');
+    Ok((path, bytes))
+}
+
 /// New settings.json entry text.
 pub fn render_entry(req: &Request, base_url: &str, key: &str, models: &[String], headers: &crate::headers::Headers) -> Result<Map<String, Value>, String> {
     crate::codex::validate_model(&req.model)?;
@@ -224,10 +281,7 @@ pub fn render_entry(req: &Request, base_url: &str, key: &str, models: &[String],
     }
     let b = base_url.trim_end_matches('/');
     let base = b.strip_suffix("/v1").unwrap_or(b);
-    let mut list: Vec<String> = models.to_vec();
-    if !list.contains(&req.model) {
-        list.insert(0, req.model.clone());
-    }
+    let list = if req.all_models { default_first(&req.model, models) } else { vec![req.model.clone()] };
     let mut o = Map::new();
     o.insert("inferenceProvider".into(), json!("gateway"));
     o.insert("inferenceGatewayBaseUrl".into(), json!(base));
@@ -241,24 +295,7 @@ pub fn render_entry(req: &Request, base_url: &str, key: &str, models: &[String],
         o.insert("inferenceCustomHeaders".into(), json!(headers));
     }
     o.insert(MARKER.into(), json!(true));
-    if req.all_models || list.len() > 1 {
-        let items: Vec<Value> = list.iter().map(|m| {
-            let mut e = Map::new();
-            e.insert("name".into(), json!(m));
-            let l = label(m);
-            if l != *m {
-                e.insert("labelOverride".into(), json!(l));
-            }
-            if let Some(t) = family_tier(m) {
-                e.insert("anthropicFamilyTier".into(), json!(t));
-            }
-            if req.one_m && m.ends_with("[1m]") {
-                e.insert("supports1m".into(), json!(true));
-            }
-            Value::Object(e)
-        }).collect();
-        o.insert("inferenceModels".into(), Value::Array(items));
-    }
+    o.insert("inferenceModels".into(), list.iter().map(|m| model_item(m, req.one_m)).collect());
     Ok(o)
 }
 
@@ -379,6 +416,43 @@ mod tests {
         let h: crate::headers::Headers = [("x-app".to_string(), "demo".to_string())].into();
         assert_eq!(render_entry(&r2, "u/v1", "k", &[], &h).unwrap()["inferenceCustomHeaders"]["x-app"], "demo");
         assert!(render_entry(&r2, "u/v1", "k", &[], &Default::default()).unwrap().get("inferenceCustomHeaders").is_none());
+    }
+
+    #[test]
+    fn chosen_model_is_the_default() {
+        let models: Vec<String> = ["cc/claude-fable-5", "cc/claude-opus-5-5"].map(String::from).to_vec();
+        let mut req = Request { provider_id: "gw".into(), model: "cc/claude-opus-5-5".into(), auth: None, one_m: true, all_models: true };
+        let names = |e: &Map<String, Value>| e["inferenceModels"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(names(&render_entry(&req, "https://x.dev/v1", "k", &models, &Default::default()).unwrap()), ["cc/claude-opus-5-5", "cc/claude-fable-5"]);
+        req.all_models = false;
+        assert_eq!(names(&render_entry(&req, "https://x.dev/v1", "k", &models, &Default::default()).unwrap()), ["cc/claude-opus-5-5"]);
+    }
+
+    #[test]
+    fn switch_keeps_the_rest_of_the_entry() {
+        let (_d, dir) = temp_lib();
+        let models: Vec<String> = ["cc/claude-fable-5", "cc/claude-opus-5-5"].map(String::from).to_vec();
+        let req = Request { provider_id: "gw".into(), model: "cc/claude-opus-5-5".into(), auth: Some("x-api-key".into()), one_m: true, all_models: true };
+        let mut entry = render_entry(&req, "https://x.dev/v1", "k-1", &models, &Default::default()).unwrap();
+        entry.insert("custom".into(), json!(7));
+        entry["inferenceModels"][1]["labelOverride"] = json!("My Fable");
+        let id = apply(&dir, "GW", &entry).unwrap();
+        assert_eq!(credential(&dir, &id), "k-1");
+        let mut newer = models.clone();
+        newer.push("cc/claude-opus-5-6".into());
+        let (p, b) = switch_model(&dir, &id, "cc/claude-opus-5-6", &newer).unwrap();
+        crate::store::atomic_write(&p, &b).unwrap();
+        let out = read_json(&p).unwrap();
+        assert_eq!(out["inferenceModels"][0]["name"], "cc/claude-opus-5-6");
+        assert_eq!(out["inferenceModels"][0]["anthropicFamilyTier"], "opus");
+        assert_eq!(out["inferenceModels"][1]["labelOverride"], "My Fable");
+        assert_eq!(out["inferenceModels"].as_array().unwrap().len(), 3);
+        for k in ["custom", "inferenceGatewayApiKey", "inferenceGatewayAuthScheme", MARKER] {
+            assert_eq!(out[k], entry[k], "{k}");
+        }
+        let cur = read_current(Some(&dir));
+        assert_eq!(cur.effective.as_deref(), Some(id.as_str()));
+        assert_eq!(cur.entries[0].default_model, "cc/claude-opus-5-6");
     }
 
     fn temp_lib() -> (tempfile::TempDir, PathBuf) {

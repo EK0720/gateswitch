@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, CodexCurrent, CodexNames, errText, Provider, Scan } from "../api";
+import { api, CodexCurrent, CodexNames, errText, onModelsChanged, Provider, Scan } from "../api";
 import { Icon } from "../icons";
 import { locale, t, tr } from "../i18n";
-import { groupOf, statusText } from "./ModelTable";
+import { groupOf } from "./ModelTable";
+import { ModelField } from "./AddModel";
 import { ImageGuidance } from "./ImageGuidance";
 import { QuotaWatchAction } from "./QuotaWatch";
 
@@ -44,6 +45,7 @@ export function Codex({ scan, notify, goProviders }: { scan: Scan | null; notify
   const models = provider?.models ?? [];
   // A quota check may have stored a fresh result for the card.
   const reloadProviders = () => { api.listProviders().then(setProviders).catch(() => {}); };
+  useEffect(() => onModelsChanged(reloadProviders), []);
   // Effort levels follow what this gateway is known to accept (capability test or last choice).
   useEffect(() => { setLevels(provider?.effort_levels === true); }, [providerId, provider?.effort_levels]);
   useEffect(() => {
@@ -172,17 +174,8 @@ export function Codex({ scan, notify, goProviders }: { scan: Scan | null; notify
             ))}
           </select>
         </div>
-        <div className="field">
-          <label htmlFor="cx-model">Model{!models.length ? <small>{t("Models not fetched, type one")}</small> : probe && probe.status !== "quota" ? <small>{statusText(probe)}</small> : null}</label>
-          {models.length ? (
-            <select id="cx-model" className="select" value={model} onChange={(e) => setModel(e.target.value)}>
-              {!models.includes(model) && model && <option value={model}>{model}</option>}
-              {models.map((m) => <option key={m}>{m}</option>)}
-            </select>
-          ) : (
-            <input id="cx-model" className="input" placeholder="gpt-6.1-sol" value={model} onChange={(e) => setModel(e.target.value.trim())} />
-          )}
-        </div>
+        <ModelField id="cx-model" label="Model" placeholder="gpt-6.1-sol" provider={provider} model={model} notify={notify} onModel={setModel}
+          onProvider={(p) => setProviders((ps) => ps?.map((x) => (x.id === p.id ? p : x)) ?? ps)} />
         <div className="field">
           <label>{t("/model menu")}<small>{models.length ? t("{n} models from the gateway", { n: models.length }) : t("Selected model only")}</small></label>
           <input type="checkbox" className="switch" checked={catalog} onChange={(e) => setCatalog(e.target.checked)} aria-label={t("/model menu")} />

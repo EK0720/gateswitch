@@ -46,6 +46,8 @@ pub struct Request {
 pub struct Current {
     pub model: String,
     pub base_url: String,
+    /// Saved provider this setup uses (URL and key both match), or "". Filled in by lib.rs.
+    pub provider_id: String,
     /// "bearer", "x-api-key" or "" (no gateway credential in settings).
     pub auth: String,
     pub effort: String,
@@ -118,11 +120,53 @@ pub fn read_current(text: &str, user_env: &dyn Fn(&str) -> Option<String>) -> Cu
     Current {
         model: doc.get("model").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| s("ANTHROPIC_MODEL")),
         base_url: s("ANTHROPIC_BASE_URL"),
+        provider_id: String::new(),
         auth: auth.into(),
         effort: s("CLAUDE_CODE_EFFORT_LEVEL"),
         picker: is_owned_picker(doc.get("modelPicker")),
         warnings,
     }
+}
+
+/// The gateway key in settings.json. Never leaves the backend.
+pub fn credential(text: &str) -> String {
+    let doc = parse(text).unwrap_or_default();
+    let env = doc.get("env").and_then(|e| e.as_object());
+    ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]
+        .iter()
+        .find_map(|k| env?.get(*k)?.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn picker_value(model: &str, models: &[String]) -> Result<Value, String> {
+    let mut ids: Vec<&str> = models.iter().map(String::as_str).collect();
+    if !ids.contains(&model) {
+        ids.insert(0, model);
+    }
+    for m in &ids {
+        crate::codex::validate_model(m)?;
+    }
+    let options: Vec<Value> = ids.iter().map(|m| json!({ "model": m, "label": m, "description": PICKER_MARK })).collect();
+    Ok(json!({ "replaceBuiltInOptions": true, "options": options }))
+}
+
+/// Change only the model (and our own /model menu) of an existing setup.
+/// Everything else in the file, including env the user added since, stays.
+pub fn switch_model(before: &str, model: &str, models: &[String]) -> Result<String, String> {
+    crate::codex::validate_model(model)?;
+    let mut doc = parse(before)?;
+    // Would win over `model`.
+    if let Some(env) = doc.get_mut("env").and_then(|e| e.as_object_mut()) {
+        env.remove("ANTHROPIC_MODEL");
+    }
+    doc.insert("model".into(), json!(model));
+    if is_owned_picker(doc.get("modelPicker")) {
+        doc.insert("modelPicker".into(), picker_value(model, models)?);
+    }
+    let mut out = serde_json::to_string_pretty(&Value::Object(doc)).map_err(|e| e.to_string())?;
+    out.push('\n');
+    Ok(out)
 }
 
 /// ANTHROPIC_CUSTOM_HEADERS is ours only when it equals what a saved provider
@@ -172,15 +216,7 @@ pub fn render(before: &str, req: &Request, base_url: &str, key: &str, models: &[
     doc.insert("model".into(), json!(req.model));
 
     if req.picker {
-        let mut ids: Vec<&str> = models.iter().map(String::as_str).collect();
-        if !ids.contains(&req.model.as_str()) {
-            ids.insert(0, &req.model);
-        }
-        for m in &ids {
-            crate::codex::validate_model(m)?;
-        }
-        let options: Vec<Value> = ids.iter().map(|m| json!({ "model": m, "label": m, "description": PICKER_MARK })).collect();
-        doc.insert("modelPicker".into(), json!({ "replaceBuiltInOptions": true, "options": options }));
+        doc.insert("modelPicker".into(), picker_value(&req.model, models)?);
     } else if is_owned_picker(doc.get("modelPicker")) {
         doc.remove("modelPicker");
     }
@@ -192,6 +228,31 @@ pub fn render(before: &str, req: &Request, base_url: &str, key: &str, models: &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switch_changes_only_the_model_and_our_menu() {
+        let models: Vec<String> = ["cc/claude-opus-5-5", "cc/claude-opus-5-6"].map(String::from).to_vec();
+        let req = Request { provider_id: "gw".into(), model: models[0].clone(), auth: Some("x-api-key".into()), effort: Some("high".into()), picker: true };
+        let set = render(r#"{"theme":"dark"}"#, &req, "https://x.dev/v1", "k-1", &models[..1], &Default::default(), &[]).unwrap();
+        let mut doc: Value = serde_json::from_str(&set).unwrap();
+        doc["env"]["CLAUDE_CODE_SUBAGENT_MODEL"] = json!("mine");
+        doc["env"]["ANTHROPIC_MODEL"] = json!("old");
+        let before = doc.clone();
+        let out: Value = serde_json::from_str(&switch_model(&doc.to_string(), &models[1], &models).unwrap()).unwrap();
+        assert_eq!(out["model"], "cc/claude-opus-5-6");
+        assert_eq!(out["modelPicker"]["options"].as_array().unwrap().len(), 2);
+        assert!(out["env"].get("ANTHROPIC_MODEL").is_none());
+        doc["env"].as_object_mut().unwrap().remove("ANTHROPIC_MODEL");
+        assert_eq!(out["env"], doc["env"]);
+        assert_eq!(out["theme"], before["theme"]);
+        assert_eq!(credential(&set), "k-1");
+        // A menu the user made is not touched; none is added.
+        let own = r#"{"model":"a","modelPicker":{"options":[{"model":"a","description":"mine"}]}}"#;
+        let out: Value = serde_json::from_str(&switch_model(own, "b", &models).unwrap()).unwrap();
+        assert_eq!(out["modelPicker"]["options"].as_array().unwrap().len(), 1);
+        assert!(switch_model("{oops", "b", &models).is_err());
+        assert_eq!(credential("{}"), "");
+    }
 
     fn req(picker: bool) -> Request {
         Request { provider_id: "9router".into(), model: "cc/claude-opus-5.5[1m]".into(), auth: None, effort: None, picker }

@@ -11,11 +11,12 @@ import { ClaudeDesktop } from "./pages/ClaudeDesktop";
 import { Orca } from "./pages/Orca";
 import { Usage } from "./pages/Usage";
 import { Apps } from "./pages/Apps";
+import { UpgradeBar } from "./pages/UpgradeBar";
 import { Settings } from "./pages/Settings";
 import { Palette, PaletteItem } from "./Palette";
 import { TitleBar } from "./TitleBar";
 import { getLang, Lang, setLang, t, tr } from "./i18n";
-import { autoCheck, checkForUpdate, currentVersion, dismiss, installUpdate, isDismissed, useUpdate } from "./updater";
+import { autoCheck, autoModels, checkForUpdate, currentVersion, dismiss, installUpdate, isDismissed, useUpdate } from "./updater";
 
 type Route =
   | "overview" | "providers" | "codex" | "claude-code" | "claude-desktop" | "orca"
@@ -57,6 +58,7 @@ export default function App() {
   const [palette, setPalette] = useState(false);
   const [lang, setLangState] = useState<Lang>(getLang());
   const [version, setVersion] = useState("");
+  const [reload, setReload] = useState(0);
   const update = useUpdate();
 
   useEffect(() => {
@@ -64,6 +66,23 @@ export default function App() {
     if (!autoCheck()) return;
     const id = window.setTimeout(checkForUpdate, 4000);
     return () => window.clearTimeout(id);
+  }, []);
+
+  // At start, then when the window is used again after a long time in the background.
+  useEffect(() => {
+    const EVERY = 6 * 3600_000;
+    let last = 0;
+    const run = () => {
+      if (!autoModels() || Date.now() - last < EVERY) return;
+      last = Date.now();
+      api.modelsAutorefresh().then((list) => {
+        const [first] = list;
+        if (first) notify(t("{n} new models from {name}", { n: first.models.length, name: first.provider_name }));
+      }).catch(() => {});
+    };
+    const id = window.setTimeout(run, 1500);
+    window.addEventListener("focus", run);
+    return () => { window.clearTimeout(id); window.removeEventListener("focus", run); };
   }, []);
 
   function switchLang(next: Lang) {
@@ -172,7 +191,10 @@ export default function App() {
             <span>{t("Downloading {v}…", { v: update.version })} {update.total ? `${Math.round((update.done / update.total) * 100)}%` : ""}</span>
           </div>
         )}
-        <section className="page on" key={route}>
+        <section className="page on" key={`${route}:${reload}`}>
+          {(route === "overview" || route === "claude-code" || route === "claude-desktop") && (
+            <UpgradeBar app={route === "overview" ? undefined : route} notify={notify} onSwitched={() => { refresh(); setReload((n) => n + 1); }} />
+          )}
           {route === "overview" && (
             <Overview scan={scan} onRefresh={() => { refresh(); notify(t("Rescanned")); }} go={(r) => setRoute(r as Route)} />
           )}

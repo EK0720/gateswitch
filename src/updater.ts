@@ -34,6 +34,16 @@ export function setAutoCheck(on: boolean) {
   try { localStorage.setItem(AUTO, on ? "on" : "off"); } catch {}
 }
 
+// Fetch model lists when the app starts. Only gateways that an app set up here
+// uses are asked, and only for their list (no prompt is sent).
+const AUTO_MODELS = "autoModels";
+export function autoModels(): boolean {
+  try { return localStorage.getItem(AUTO_MODELS) !== "off"; } catch { return true; }
+}
+export function setAutoModels(on: boolean) {
+  try { localStorage.setItem(AUTO_MODELS, on ? "on" : "off"); } catch {}
+}
+
 export async function currentVersion(): Promise<string> {
   return inTauri ? getVersion() : "0.0.0-preview";
 }

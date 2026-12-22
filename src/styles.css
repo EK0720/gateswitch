@@ -603,3 +603,9 @@ body.ov-body{background:var(--paper);overflow:hidden;user-select:none;-webkit-us
 .bg-watch b{font-weight:600;font-size:13.5px}
 .bg-watch p{margin:2px 0 0;color:var(--lead);font-size:12.5px;word-break:break-word}
 .u-set-more{cursor:default}
+.add-model{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.add-model .input,.add-model .select{flex:1;min-width:200px;width:auto}
+.add-model .btn{flex:none}
+.add-model .err{flex-basis:100%;font-size:13px}
+.upgrade{margin:0 0 14px}
+.upgrade-acts{margin-left:auto;display:flex;gap:8px;flex:none}
