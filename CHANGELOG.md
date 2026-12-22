@@ -8,20 +8,26 @@
 - Usage: days follow the computer's time zone instead of UTC, so late-night work no longer lands on the previous day.
 - Usage: no longer stops after 4000 session files per app.
 - Usage: totals in the "By app" and "By model" rows sit on the right again.
-- Claude Desktop: the chosen default model was ignored when it was not first in the list, and turning off **Full model list** still wrote every model. The page now starts from the configuration in use. Choose the model and press **Set up** once to apply the right default.
-- Test models: a wrong model name behind 9router (HTTP 503 around the upstream's 404) is reported as "Model not on gateway" instead of an upstream error.
-- Two saved gateways with the same URL are told apart by their key.
 
 ### Added
-- **Newer model notice**: when a gateway offers a newer version of the Claude line an app is using (Opus for Opus, Fable for Fable), Overview and the app's page show it with **Switch** and **Skip this version**. Switch sends one small request first, changes only the model and our /model menu, and can be undone. Only apps set up through Gateswitch are checked.
-- **Fetch new models automatically** (Settings, on by default): when the app starts, and when you return to it after 6 hours, the model lists of the gateways those apps use are fetched. No prompt is sent.
-- **Add a model by hand** (Providers, Codex, Claude Code and Claude Desktop pages), for models a gateway accepts but does not list in `/models`. The name is tried with one small request first, so a typo shows the gateway's reason instead of ending up in the list. It is marked "Added by hand", stays after **Fetch models**, and becomes an ordinary entry once the gateway lists it.
 - Codex: **Effort levels in /model** (Codex page, Advanced). When on, the catalog lists low/medium/high/xhigh, Codex shows its effort picker and sends `reasoning.effort`. Without it, 9router runs `cx/` models at its default "low" effort. Off by default, because gateways that forward to a plain chat API reject the field. The capability test now also sends one request with `reasoning.effort` and remembers the answer per provider: accepted turns the switch on, a 400 turns it off.
 - Usage: a cache-write price per model (empty means 1.25 × input, as Anthropic bills it).
 - Settings: a **Notifications & background** section. The tray icon, the always-on-top mini window, the 80% / 100% block alerts and the block limit moved here from the Usage page's settings menu, which keeps Auto refresh and links to it. Everything in the section is off by default.
 - **Notify when it's back**: the out-of-quota card on the Codex and Claude Code pages can watch the model and send a notification once it works again. A watch covers the whole quota group (every `cx/` model shares one account). When the gateway says when the limit resets, Gateswitch checks once, just after that time, counted from when the error was seen. Otherwise it backs off from 5 to 30 minutes and gives up after 24 hours. A refused check costs nothing, and the one that works asks for at most 16 tokens. Watches survive a restart and are listed in Settings, where you can cancel them. Out-of-credit errors (balance, billing, HTTP 402) are never watched, because waiting doesn't top up an account.
 - Optional **Watch automatically** (off by default): after **Test models**, a watch starts by itself when the quota group of the model Codex or Claude Code is set to is out of quota.
 - Optional **Closing the window hides it to the tray** (needs the tray icon). Gateswitch keeps running, so alerts and quota watches still arrive. Open it again or quit from the tray menu.
+
+## 0.4.0
+
+### Added
+- **Newer model notice**: when a gateway offers a newer version of the Claude line an app is using (Opus for Opus, Fable for Fable), Overview and the app's page show it with **Switch** and **Skip this version**. Switch sends one small request first, changes only the model and our /model menu, and can be undone. Only apps set up through Gateswitch are checked.
+- **Fetch new models automatically** (Settings, on by default): when the app starts, and when you return to it after 6 hours, the model lists of the gateways those apps use are fetched. No prompt is sent.
+- **Add a model by hand** (Providers, Codex, Claude Code and Claude Desktop pages), for models a gateway accepts but does not list in `/models`. The name is tried with one small request first, so a typo shows the gateway's reason instead of ending up in the list. It is marked "Added by hand", stays after **Fetch models**, and becomes an ordinary entry once the gateway lists it.
+
+### Fixed
+- Claude Desktop: the chosen default model was ignored when it was not first in the list, and turning off **Full model list** still wrote every model. The page now starts from the configuration in use. Choose the model and press **Set up** once to apply the right default.
+- Test models: a wrong model name behind 9router (HTTP 503 around the upstream's 404) is reported as "Model not on gateway" instead of an upstream error.
+- Two saved gateways with the same URL are told apart by their key.
 
 ## 0.3.0
 
