@@ -12,6 +12,7 @@
 
 - **Một nơi cho mọi gateway**: thêm nhà cung cấp (URL + key), tải danh sách model, đo độ trễ.
 - **Setup từng app một cú bấm**: Codex CLI/Desktop, Claude Code, Claude Desktop (cấu hình bên thứ ba), Orca.
+- **Báo model mới**: khi gateway có bản mới hơn của model Claude mà app đang dùng, tool báo cho bạn, thử xem có chạy không rồi chuyển bằng một cú bấm. Không tự đổi khi bạn chưa bấm. Model gateway chưa liệt kê thì gõ tay được.
 - **Preset gateway**: nhập file `.json` do gateway phát hành hoặc preset mẫu (9router, LiteLLM, OpenRouter), chỉ cần dán key.
 - **Kiểm tra khả năng**: gửi request thật để biết gateway có hỗ trợ streaming, tool, prompt caching, ảnh hay không.
 - **Doctor**: tìm cấu hình hỏng, biến môi trường cũ gây lỗi 400, proxy, policy quản lý; có nút sửa nhanh.

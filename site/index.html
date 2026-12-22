@@ -207,7 +207,7 @@ footer a:hover{color:var(--ink)}
   <header class="hero">
     <div class="glow" aria-hidden="true"></div>
     <div class="wrap">
-      <a class="pill" href="https://github.com/EK0720/gateswitch/releases/latest" rel="noopener"><b data-i="hero.new">New</b><span data-i="hero.pill">0.3: usage dashboard, tray and quota alerts</span> →</a>
+      <a class="pill" href="https://github.com/EK0720/gateswitch/releases/latest" rel="noopener"><b data-i="hero.new">New</b><span data-i="hero.pill">0.4: new model notices, switch in one click</span> →</a>
       <h1><span data-i="hero.t1">Any AI gateway.</span><br><span class="grad" data-i="hero.t2">Every coding app.</span></h1>
       <p class="sub" data-i="hero.sub">Point Codex, Claude Code, Claude Desktop and Orca at your LiteLLM, OpenRouter or company gateway in one click. Test models first, and undo anything.</p>
       <div class="cta">
@@ -280,17 +280,22 @@ footer a:hover{color:var(--ink)}
           <p data-i="f.usage.p">Tokens, cache hits and estimated cost by app, project, model and session, with 5-hour blocks and export. Read from logs already on your machine, updated live.</p>
           <img src="assets/usage.png" width="2400" height="1520" loading="lazy" alt="Usage page" data-i-alt="alt.usage">
         </div>
-        <div class="card span2 reveal">
+        <div class="card span3 reveal">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16v4m2-2h-4"/></svg></div>
+          <h3 data-i="f.new.h">New Claude model? You decide</h3>
+          <p data-i="f.new.p">Gateswitch tells you when your gateway has a newer version of the Claude model you use, checks that it works, then switches in one click. Not on the gateway's list yet? Type its name.</p>
+        </div>
+        <div class="card span3 reveal">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg></div>
           <h3 data-i="f.quota.h">Know when quota is back</h3>
           <p data-i="f.quota.p">Out of quota? Gateswitch checks again at the reset time the gateway announces and tells you when the model works again.</p>
         </div>
-        <div class="card span2 reveal">
+        <div class="card span3 reveal">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div>
           <h3 data-i="f.tray.h">Tray and mini window</h3>
           <p data-i="f.tray.p">Today's tokens in the system tray, an always-on-top mini window, and alerts at 80% and 100% of a 5-hour block. All off until you turn them on.</p>
         </div>
-        <div class="card span2 reveal">
+        <div class="card span3 reveal">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></div>
           <h3 data-i="f.effort.h">Effort levels for Codex</h3>
           <p data-i="f.effort.p">Turn on low to xhigh in Codex's /model menu for gateways that accept reasoning effort. The capability test tells you if yours does.</p>
@@ -369,7 +374,7 @@ footer a:hover{color:var(--ink)}
 (() => {
   const VI = {
     "nav.features":"Tính năng","nav.how":"Cách dùng","nav.faq":"Hỏi đáp","nav.download":"Tải về",
-    "hero.new":"Mới","hero.pill":"0.3: bảng thống kê, khay hệ thống và báo hồi quota",
+    "hero.new":"Mới","hero.pill":"0.4: báo model mới, chuyển bằng một click",
     "hero.t1":"Gateway AI nào cũng được.","hero.t2":"Mọi app lập trình.",
     "hero.sub":"Trỏ Codex, Claude Code, Claude Desktop và Orca sang LiteLLM, OpenRouter hay gateway công ty chỉ với một click. Test model trước, và hoàn tác được mọi thứ.",
     "hero.dl":"Tải về","hero.src":"Xem mã nguồn","hero.other":"Hệ điều hành khác",
@@ -382,6 +387,7 @@ footer a:hover{color:var(--ink)}
     "f.keys.h":"Key của bạn vẫn là của bạn","f.keys.p":"Lưu trong keychain của hệ điều hành, được che trong log, lỗi và báo cáo. Không tài khoản, không thu thập dữ liệu.",
     "f.doc.h":"Doctor sửa các lỗi kinh điển","f.doc.p":"HTTP 400 <code>reasoning_effort</code>, biến môi trường cũ, config hỏng, proxy và policy quản lý, sửa bằng một click.",
     "f.upd.h":"Cập nhật một click","f.upd.p":"App báo khi có bản mới. Gói cập nhật được ký và kiểm tra trước khi cài.",
+    "f.new.h":"Có model Claude mới? Bạn quyết định","f.new.p":"Gateswitch báo khi gateway có bản mới hơn của model Claude bạn đang dùng, thử xem có chạy không, rồi chuyển bằng một click. Gateway chưa liệt kê? Gõ tên model vào là được.",
     "f.quota.h":"Biết khi nào quota hồi","f.quota.p":"Hết quota? Gateswitch kiểm tra lại đúng giờ gateway báo reset và báo bạn khi model chạy lại được.",
     "f.tray.h":"Khay hệ thống và cửa sổ nhỏ","f.tray.p":"Số token hôm nay trên khay hệ thống, cửa sổ nhỏ luôn nổi, và cảnh báo khi khối 5 giờ đạt 80% và 100%. Tất cả đều tắt cho tới khi bạn bật.",
     "f.effort.h":"Mức effort cho Codex","f.effort.p":"Bật low đến xhigh trong menu /model của Codex với gateway nhận reasoning effort. Bài kiểm tra khả năng cho biết gateway của bạn có nhận không.",

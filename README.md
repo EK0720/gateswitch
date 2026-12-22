@@ -28,6 +28,7 @@ You have an OpenAI- or Anthropic-compatible gateway: LiteLLM, OpenRouter, a comp
 
 - **See everything at once**: which gateway and model Codex, Claude Code, Claude Desktop and Orca use right now, and what is misconfigured.
 - **Test before you switch**: check every model on a gateway (works, out of quota, key rejected, latency) and probe streaming, tools, prompt caching and images.
+- **Know about new models**: when your gateway has a newer version of the Claude model an app uses, Gateswitch tells you, checks that it works and switches in one click. Nothing changes until you click. Models the gateway does not list yet can be typed in.
 - **Undo anything**: every change is one undoable step. **Restore defaults** puts every app back the way it was before the tool.
 - **Your keys stay yours**: stored in the OS keychain, masked in logs, errors, reports and presets. No telemetry, no account.
 - **Fixes the classic errors**: Doctor finds stale variables behind HTTP 400 `reasoning_effort`, broken config files, proxies and managed policies, with one-click fixes.
@@ -95,7 +96,7 @@ Changed your mind? **Restore → Undo** on that change, or **Restore defaults** 
 <details>
 <summary><strong>Is my API key safe?</strong></summary>
 
-Keys live in the OS keychain (Windows Credential Manager, macOS Keychain, Secret Service on Linux). They are written only where an app cannot read them any other way (Claude Code's `settings.json`, Claude Desktop's config). Keys never appear in logs, error messages, support reports or preset files. File backups are encrypted (DPAPI on Windows, AES-256-GCM with the key in the keychain elsewhere). The app talks only to the gateways you add, plus GitHub to check for updates (turn it off in Settings → Updates); there is no telemetry.
+Keys live in the OS keychain (Windows Credential Manager, macOS Keychain, Secret Service on Linux). They are written only where an app cannot read them any other way (Claude Code's `settings.json`, Claude Desktop's config). Keys never appear in logs, error messages, support reports or preset files. File backups are encrypted (DPAPI on Windows, AES-256-GCM with the key in the keychain elsewhere). The app talks only to the gateways you add, plus GitHub to check for updates. At start it fetches the model list from gateways used by apps you set up. Both can be turned off in Settings → Updates; there is no telemetry.
 
 </details>
 
